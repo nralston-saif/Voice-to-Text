@@ -104,6 +104,11 @@ struct CommandRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\"\(command.trigger)\"")
                     .font(.headline)
+                if !command.aliases.isEmpty {
+                    Text("+ \(command.aliases.joined(separator: ", "))")
+                        .font(.caption2)
+                        .foregroundColor(.blue)
+                }
                 Text(command.action.displayName)
                     .font(.caption)
                     .foregroundColor(.secondary)

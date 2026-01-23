@@ -5,14 +5,21 @@ import AppKit
 struct VoiceCommand: Identifiable, Codable, Equatable {
     var id: UUID
     var trigger: String          // The phrase to listen for (e.g., "open terminal")
+    var aliases: [String]        // Alternative phrases that also trigger this command
     var action: CommandAction
     var isEnabled: Bool
 
-    init(id: UUID = UUID(), trigger: String, action: CommandAction, isEnabled: Bool = true) {
+    init(id: UUID = UUID(), trigger: String, aliases: [String] = [], action: CommandAction, isEnabled: Bool = true) {
         self.id = id
         self.trigger = trigger.lowercased()
+        self.aliases = aliases.map { $0.lowercased() }
         self.action = action
         self.isEnabled = isEnabled
+    }
+
+    /// All triggers including aliases
+    var allTriggers: [String] {
+        [trigger] + aliases
     }
 }
 
@@ -57,13 +64,26 @@ final class CommandManager: ObservableObject {
     /// Returns true if a command was executed, false if text should be pasted normally
     func processTranscription(_ text: String) -> Bool {
         let lowercased = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        print("[VoiceToText] Checking transcription: \"\(lowercased)\"")
 
+        // Build list of all triggers with their commands, sorted by length (longest first)
+        var allTriggers: [(trigger: String, command: VoiceCommand)] = []
         for command in commands where command.isEnabled {
-            if lowercased.contains(command.trigger) {
+            for trigger in command.allTriggers {
+                allTriggers.append((trigger, command))
+            }
+        }
+        allTriggers.sort { $0.trigger.count > $1.trigger.count }
+
+        for (trigger, command) in allTriggers {
+            print("[VoiceToText] Checking trigger: \"\(trigger)\"")
+            if lowercased.contains(trigger) {
+                print("[VoiceToText] MATCH! Executing: \(command.action.displayName)")
                 execute(command)
                 return true
             }
         }
+        print("[VoiceToText] No command matched")
         return false
     }
 
@@ -97,20 +117,34 @@ final class CommandManager: ObservableObject {
     }
 
     private func runShellCommand(_ command: String) {
-        // Open Terminal and run the command
-        let script = """
-        tell application "Terminal"
-            activate
-            do script "\(command.replacingOccurrences(of: "\"", with: "\\\""))"
-        end tell
+        print("[VoiceToText] Running shell command: \(command)")
+
+        // Create a temporary shell script
+        let tempDir = FileManager.default.temporaryDirectory
+        let scriptURL = tempDir.appendingPathComponent("voicetotext_cmd.command")
+
+        let scriptContent = """
+        #!/bin/bash
+        \(command)
         """
 
-        if let appleScript = NSAppleScript(source: script) {
-            var error: NSDictionary?
-            appleScript.executeAndReturnError(&error)
-            if let error = error {
-                print("AppleScript error: \(error)")
+        do {
+            try scriptContent.write(to: scriptURL, atomically: true, encoding: .utf8)
+
+            // Make it executable
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+            // Open it with Terminal
+            NSWorkspace.shared.open(scriptURL)
+
+            print("[VoiceToText] Command launched successfully")
+
+            // Clean up after a delay
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                try? FileManager.default.removeItem(at: scriptURL)
             }
+        } catch {
+            print("[VoiceToText] Failed to run command: \(error)")
         }
     }
 
@@ -161,10 +195,12 @@ final class CommandManager: ObservableObject {
             ),
             VoiceCommand(
                 trigger: "run claude",
+                aliases: ["run clod", "run clawed", "run cloud"],
                 action: .runShellCommand(command: "claude")
             ),
             VoiceCommand(
                 trigger: "open terminal and run claude",
+                aliases: ["open terminal and run clod", "open terminal run claude", "open terminal run clod"],
                 action: .runShellCommand(command: "claude")
             ),
             VoiceCommand(
@@ -174,6 +210,10 @@ final class CommandManager: ObservableObject {
             VoiceCommand(
                 trigger: "open finder",
                 action: .openApp(bundleId: "com.apple.finder")
+            ),
+            VoiceCommand(
+                trigger: "open chrome",
+                action: .openApp(bundleId: "com.google.Chrome")
             ),
             VoiceCommand(
                 trigger: "search google",
